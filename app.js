@@ -288,12 +288,17 @@ function descriptionDrawer(p) {
   `;
 }
 
+function modeloClass(p) {
+  const m = typeof MODELOS_PRODUTOS !== 'undefined' ? MODELOS_PRODUTOS[p.id] : '';
+  return m && /^[a-z0-9-]+$/.test(m) ? ' modelo-' + m : '';
+}
+
 function productCard(p) {
 
   const available = p.stock > 0;
 
   return `
-    <article class="product-card">
+    <article class="product-card${modeloClass(p)}">
 
       <div class="product-image">
 
