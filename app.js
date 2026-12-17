@@ -6,8 +6,75 @@ const money = (value) => new Intl.NumberFormat('pt-BR', {
   currency: STORE.currency
 }).format(value);
 
-const wa = (text) =>
-  `https://wa.me/${STORE.whatsapp}?text=${encodeURIComponent(text)}`;
+const wa = (text, num) =>
+  `https://wa.me/${num || STORE.whatsapp}?text=${encodeURIComponent(text)}`;
+
+/* PARCEIROS (sublojas): nome e número de WhatsApp de cada um */
+const PARC_LISTA = (typeof PARCEIROS_PRODUTOS !== 'undefined' ? PARCEIROS_PRODUTOS : []);
+const parcOf = (p) => PARC_LISTA.find(x => x.id === p.parceiro && !x.oculto);
+const numOf = (p) => (parcOf(p) || {}).numero;
+const escHtml = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dec = (s) => { try { return decodeURIComponent(s); } catch (e) { return ''; } };
+
+for (let i = PRODUCTS.length - 1; i >= 0; i--) {
+  const q = PRODUCTS[i];
+  if (q.parceiro && !PARC_LISTA.some(x => x.id === q.parceiro && !x.oculto)) PRODUCTS.splice(i, 1);
+}
+
+function renderParceiros() {
+  const sec = $('#parceiros');
+  const nav = $('#navParceiros');
+  if (!sec) return;
+  const cards = [];
+  PARC_LISTA.filter(x => !x.oculto).forEach(x =>
+    PRODUCTS.filter(p => p.parceiro === x.id).forEach(p => cards.push([x, p])));
+  sec.style.display = cards.length ? '' : 'none';
+  if (nav) nav.style.display = cards.length ? '' : 'none';
+  $('#feedParc').innerHTML = cards.map(([x, p]) => `
+    <a class="feed-card" href="#parceiro/${encodeURIComponent(x.id)}/${encodeURIComponent(p.id)}">
+      <div class="feed-img">${imageFor(p)}</div>
+      <div class="feed-body">
+        <span class="feed-tag">🤝 ${escHtml(x.nome)}</span>
+        <h3>${p.name}</h3>
+        <strong>${money(p.price)}</strong>
+      </div>
+    </a>`).join('');
+  setupAllCarousels();
+}
+
+function rota() {
+  const pg = $('#paginaParceiro');
+  const m = location.hash.match(/^#parceiro\/([^\/]+)(?:\/([^\/]+))?$/);
+  if (!m) {
+    document.body.classList.remove('em-parceiro');
+    if (pg.dataset.on) {
+      pg.dataset.on = '';
+      const alvoId = location.hash.length > 1 ? dec(location.hash.slice(1)) : '';
+      const alvo = alvoId ? document.getElementById(alvoId) : null;
+      if (alvo) alvo.scrollIntoView();
+    }
+    return;
+  }
+  const x = PARC_LISTA.find(y => y.id === dec(m[1]) && !y.oculto);
+  if (!x) { location.hash = '#inicio'; return; }
+  const lista = PRODUCTS.filter(p => p.parceiro === x.id);
+  const alvo = lista.find(p => p.id === dec(m[2] || '')) || lista[0];
+  const outros = lista.filter(p => p !== alvo);
+  document.body.classList.add('em-parceiro');
+  pg.dataset.on = '1';
+  $('#parcTitulo').textContent = x.nome;
+  $('#parcDestaque').innerHTML = alvo
+    ? productCard(alvo) +
+      `<a class="btn primary full" target="_blank" href="${wa(`Olá! Tenho interesse no produto ${alvo.name} [${alvo.id}] — ${money(alvo.price)}. Ainda está disponível?`, x.numero)}">💬 Comprar pelo WhatsApp</a>`
+    : '<p>Este parceiro ainda não tem anúncios.</p>';
+  $('#parcOutros').innerHTML = outros.map(productCard).join('');
+  $('#parcOutrosTit').style.display = outros.length ? '' : 'none';
+  pg.querySelectorAll('.interest-btn').forEach(b => b.addEventListener('click', () => addInterest(b.dataset.id)));
+  pg.querySelectorAll('[data-details]').forEach(b => b.addEventListener('click', () => showDetails(b.dataset.details)));
+  setupAllCarousels();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', rota);
 
 const conditionLabel = {
   novo: 'Novo',
@@ -361,7 +428,7 @@ function productCard(p) {
 function renderCategories() {
 
   const cats = [
-    ...new Set(PRODUCTS.map(p => p.category))
+    ...new Set(PRODUCTS.filter(p => !p.parceiro).map(p => p.category))
   ];
 
   $('#categoryFilter').innerHTML =
@@ -407,7 +474,9 @@ function renderProducts() {
 
     (cat === 'todos' || p.category === cat) &&
 
-    (cond === 'todos' || p.condition === cond)
+    (cond === 'todos' || p.condition === cond) &&
+
+    !p.parceiro
 
   );
 
@@ -417,7 +486,7 @@ function renderProducts() {
   $('#emptyState').hidden = list.length > 0;
 
   $('#stockNote').textContent =
-    `${PRODUCTS.filter(p => p.stock > 0).length} produtos cadastrados`;
+    `${PRODUCTS.filter(p => p.stock > 0 && !p.parceiro).length} produtos cadastrados`;
 
   bindProductEvents();
   setupAllCarousels();
@@ -431,7 +500,7 @@ function renderOffers() {
 
   const offers =
     PRODUCTS
-      .filter(p => p.featured && p.stock > 0)
+      .filter(p => p.featured && p.stock > 0 && !p.parceiro)
       .slice(0, 3);
 
   $('#offerGrid').innerHTML =
@@ -565,8 +634,26 @@ function updateDrawer() {
 
       : `Olá! Gostaria de conhecer os produtos da Garagem do Eletrônico.`;
 
-  $('#sendInterest').href =
-    wa(message);
+  const si = $('#sendInterest');
+  const prin = items.filter(p => !numOf(p));
+  const msgLista = (lista) =>
+    `Olá! Tenho interesse nestes produtos da Garagem do Eletrônico:\n\n${lista.map(p => `• ${p.name} — ${money(p.price)} [${p.id}]`).join('\n')}\n\nGostaria de confirmar disponibilidade.`;
+  si.href = wa(prin.length ? msgLista(prin) : message);
+  si.style.display = (items.length && !prin.length) ? 'none' : '';
+  const grupos = {};
+  items.forEach(p => {
+    const n = numOf(p);
+    if (n) (grupos[n] = grupos[n] || { nome: parcOf(p).nome, lista: [] }).lista.push(p);
+  });
+  let box = $('#sendParceiros');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'sendParceiros';
+    si.insertAdjacentElement('afterend', box);
+  }
+  box.innerHTML = Object.keys(grupos).map(n =>
+    `<a class="btn primary full" style="margin-top:8px" target="_blank" href="${wa(msgLista(grupos[n].lista), n)}">💬 Enviar para ${escHtml(grupos[n].nome)}</a>`
+  ).join('');
 }
 
 function openDrawer() {
@@ -663,7 +750,7 @@ function showDetails(id) {
               <a
                 class="btn secondary"
                 href="${wa(
-                  `Olá! Tenho interesse no produto ${p.name} [${p.id}] — ${money(p.price)}. Ainda está disponível?`
+                  `Olá! Tenho interesse no produto ${p.name} [${p.id}] — ${money(p.price)}. Ainda está disponível?`, numOf(p)
                 )}"
                 target="_blank">
 
@@ -838,7 +925,9 @@ $('#year').textContent =
    INICIALIZAÇÃO
 ====================================== */
 
+renderParceiros();
 renderCategories();
 renderProducts();
 renderOffers();
 updateDrawer();
+rota();
